@@ -1,8 +1,9 @@
 import type { App, TFile } from "obsidian";
+import { isOpenCodeAuthor } from "./author";
 import type { ThreadEntry } from "./types";
 
 const RECEIPT_PREFIX = "tandem-comments:read-replies:";
-const AI_AUTHOR_PATTERN = /^(?:ses_[a-z0-9]+|opencode|claude(?: code)?|codex|chatgpt)$/i;
+const OTHER_AI_AUTHORS = /^(?:claude(?: code)?|codex|chatgpt)$/i;
 type Note = Pick<TFile, "path">;
 
 export class UnreadReplies {
@@ -27,7 +28,8 @@ export class UnreadReplies {
         unread.clear();
         continue;
       }
-      const isNewAiReply = AI_AUTHOR_PATTERN.test(entry.author) && Date.parse(entry.ts) >= this.startedAt;
+      const isAssistant = isOpenCodeAuthor(entry.author) || OTHER_AI_AUTHORS.test(entry.author);
+      const isNewAiReply = isAssistant && Date.parse(entry.ts) >= this.startedAt;
       if (!isNewAiReply) continue;
 
       // Editing preserves author and timestamp. Writers with second-precision clocks can repeat both.

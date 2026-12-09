@@ -201,7 +201,7 @@ export default class CommentsPlugin extends Plugin {
     await write;
     const effects = settingsEffects(previous, next);
     if (effects.refreshHighlights) this.applyHighlightAppearance();
-    if (effects.refreshAuthorColors) this.refreshAuthorColors();
+    if (effects.refreshAuthorColors) this.refreshSidebarAuthors();
     if (effects.refreshReadingViewIndicator) this.applyReadingViewPreference();
     if (effects.refreshSidebar) {
       for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_COMMENTS)) {
@@ -265,6 +265,7 @@ export default class CommentsPlugin extends Plugin {
   setAuthorOverride(value: string): void {
     const trimmed = value.trim();
     this.app.saveLocalStorage(AUTHOR_OVERRIDE_KEY, trimmed || null);
+    this.refreshSidebarAuthors();
   }
 
   /**
@@ -499,9 +500,9 @@ export default class CommentsPlugin extends Plugin {
     return view;
   }
 
-  refreshAuthorColors(): void {
+  private refreshSidebarAuthors(): void {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_COMMENTS)) {
-      if (leaf.view instanceof CommentSidebar) leaf.view.refreshAuthorColors();
+      if (leaf.view instanceof CommentSidebar) leaf.view.refreshAuthors();
     }
   }
 

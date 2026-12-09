@@ -15,7 +15,8 @@ import {
   TFile,
   WorkspaceLeaf,
 } from "obsidian";
-import { resolveAuthorColor, type AuthorColorOverrides } from "./author-color";
+import { sidebarAuthor } from "./author";
+import { hasAuthorColorOverride, resolveAuthorColor } from "./author-color";
 import { confirmAction } from "./confirm-action";
 import { formatComment, formatTs } from "./export";
 import type CommentsPlugin from "./main";
@@ -65,25 +66,6 @@ function quoteLabel(anchor: Anchor): { text: string; cls: string } {
   return isNoteAnchor(anchor)
     ? { text: "Whole note", cls: "tc-quote tc-quote-note" }
     : { text: `"${truncate(anchor.exact, 80)}"`, cls: "tc-quote" };
-}
-
-/** Colors an author name span with accessible light and dark variants. */
-function paintAuthor(
-  el: HTMLElement,
-  author: string,
-  overrides: AuthorColorOverrides,
-  enabled: boolean
-): void {
-  el.dataset.tcAuthor = author;
-  if (!enabled) {
-    el.removeClass("tc-author-colored");
-    el.style.removeProperty("--tc-author-color-light");
-    el.style.removeProperty("--tc-author-color-dark");
-    return;
-  }
-  el.style.setProperty("--tc-author-color-light", resolveAuthorColor(author, overrides, "light"));
-  el.style.setProperty("--tc-author-color-dark", resolveAuthorColor(author, overrides, "dark"));
-  el.addClass("tc-author-colored");
 }
 
 function suggestionFailureMessage(reason: SuggestionFailureReason): string {
@@ -187,9 +169,13 @@ export class CommentSidebar extends ItemView implements HoverParent {
         }
       })
     );
+    let displayedYear = new Date().getFullYear();
     this.registerInterval(
       window.setInterval(() => {
-        if (this.plugin.settings.timestampDisplay === "relative") this.refreshTimestamps();
+        const year = new Date().getFullYear();
+        const display = this.plugin.settings.timestampDisplay;
+        if (display === "relative" || (display === "compact" && year !== displayedYear)) this.refreshTimestamps();
+        displayedYear = year;
       }, 60_000)
     );
     await this.render();
@@ -243,17 +229,30 @@ export class CommentSidebar extends ItemView implements HoverParent {
     void this.render();
   }
 
-  refreshAuthorColors(): void {
+  private paintAuthor(el: HTMLElement, author: string, currentAuthor: string): void {
+    const { own, label, colorName } = sidebarAuthor(author, currentAuthor);
+    el.dataset.tcAuthor = author;
+    el.setText(label);
+    el.title = author;
+    el.closest(".tc-entry")?.classList.toggle("tc-entry-own", own);
+
+    const { colorAuthorNames, authorColorOverrides } = this.plugin.settings;
+    el.classList.toggle("tc-author-colored", colorAuthorNames);
+    if (!colorAuthorNames) {
+      el.style.removeProperty("--tc-author-color-light");
+      el.style.removeProperty("--tc-author-color-dark");
+      return;
+    }
+    const colorKey = hasAuthorColorOverride(authorColorOverrides, author) ? author : colorName;
+    el.style.setProperty("--tc-author-color-light", resolveAuthorColor(colorKey, authorColorOverrides, "light"));
+    el.style.setProperty("--tc-author-color-dark", resolveAuthorColor(colorKey, authorColorOverrides, "dark"));
+  }
+
+  refreshAuthors(): void {
+    const currentAuthor = this.plugin.currentAuthor();
     for (const el of Array.from(this.contentEl.querySelectorAll<HTMLElement>(".tc-author[data-tc-author]"))) {
       const author = el.dataset.tcAuthor;
-      if (author != null) {
-        paintAuthor(
-          el,
-          author,
-          this.plugin.settings.authorColorOverrides,
-          this.plugin.settings.colorAuthorNames
-        );
-      }
+      if (author != null) this.paintAuthor(el, author, currentAuthor);
     }
   }
 
@@ -565,6 +564,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
   }
 
   private renderComment(container: HTMLElement, file: TFile, r: ResolvedComment, component: Component): HTMLElement {
+    const currentAuthor = this.plugin.currentAuthor();
     const cls = ["tc-card"];
     if (r.comment.status === "resolved") cls.push("tc-resolved");
     if (
@@ -680,12 +680,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
         });
       }
       const meta = card.createDiv({ cls: "tc-meta" });
-      paintAuthor(
-        meta.createSpan({ text: suggestion.author, cls: "tc-author" }),
-        suggestion.author,
-        this.plugin.settings.authorColorOverrides,
-        this.plugin.settings.colorAuthorNames
-      );
+      this.paintAuthor(meta.createSpan({ cls: "tc-author" }), suggestion.author, currentAuthor);
       this.addTimestamp(meta, suggestion.ts);
       const suggestionControls = meta.createDiv({ cls: "tc-entry-controls" });
       addMenuTrigger(
@@ -746,16 +741,11 @@ export class CommentSidebar extends ItemView implements HoverParent {
       }
     }
 
-    const unread = this.plugin.unreadReplies.forThread(file, r.id, r.comment.thread, this.plugin.currentAuthor());
+    const unread = this.plugin.unreadReplies.forThread(file, r.id, r.comment.thread, currentAuthor);
     for (const [entryIndex, entry] of r.comment.thread.entries()) {
       const row = card.createDiv({ cls: "tc-entry" });
       const meta = row.createDiv({ cls: "tc-meta" });
-      paintAuthor(
-        meta.createSpan({ text: entry.author, cls: "tc-author" }),
-        entry.author,
-        this.plugin.settings.authorColorOverrides,
-        this.plugin.settings.colorAuthorNames
-      );
+      this.paintAuthor(meta.createSpan({ cls: "tc-author" }), entry.author, currentAuthor);
       const key = unread.get(entryIndex);
       if (key !== undefined) {
         meta.createSpan({
@@ -1013,6 +1003,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
   private addTimestamp(container: HTMLElement, timestamp: string): void {
     const formatted = formatSidebarTimestamp(timestamp, this.plugin.settings.timestampDisplay);
     if (formatted === null) return;
+    container.createSpan({ text: "·", attr: { "aria-hidden": "true" } });
     const element = container.createSpan({ text: formatted, cls: "tc-ts" });
     element.dataset.tcTimestamp = timestamp;
     if (this.plugin.settings.timestampDisplay !== "full") {

@@ -5,8 +5,10 @@ export interface TimestampFormatOptions {
   locale?: string;
 }
 
-// One formatter per mode: bounded even if arbitrary locales are requested.
-let compactCache: { locale: string | undefined; offset: number; createdAt: number; formatter: Intl.DateTimeFormat } | undefined;
+// At most two compact formatters, even when a thread spans years or the locale changes.
+const compactCache = new Map<boolean, {
+  locale: string | undefined; offset: number; createdAt: number; formatter: Intl.DateTimeFormat;
+}>();
 let relativeCache: { locale: string | undefined; formatter: Intl.RelativeTimeFormat } | undefined;
 
 export function formatSidebarTimestamp(
@@ -22,16 +24,21 @@ export function formatSidebarTimestamp(
   if (display === "compact") {
     // Use today's offset, not each entry's seasonal offset. Periodic renewal
     // also picks up system timezone/locale changes with the same current offset.
-    const current = new Date();
+    const current = options.now ?? new Date();
     const offset = current.getTimezoneOffset();
     const now = current.getTime();
-    if (!compactCache || compactCache.locale !== options.locale || compactCache.offset !== offset ||
-        now < compactCache.createdAt || now - compactCache.createdAt >= 60_000) {
-      compactCache = { locale: options.locale, offset, createdAt: now, formatter: new Intl.DateTimeFormat(options.locale, {
-        year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-      }) };
+    const includeYear = date.getFullYear() !== current.getFullYear();
+    let cached = compactCache.get(includeYear);
+    if (!cached || cached.locale !== options.locale || cached.offset !== offset ||
+        now < cached.createdAt || now - cached.createdAt >= 60_000) {
+      const formatter = new Intl.DateTimeFormat(options.locale, {
+        year: includeYear ? "numeric" : undefined,
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+      });
+      cached = { locale: options.locale, offset, createdAt: now, formatter };
+      compactCache.set(includeYear, cached);
     }
-    return compactCache.formatter.format(date);
+    return cached.formatter.format(date);
   }
 
   const now = options.now ?? new Date();

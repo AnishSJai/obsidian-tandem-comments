@@ -9,6 +9,14 @@ describe("sidebar timestamp formatting", () => {
     expect(formatSidebarTimestamp(timestamp, "compact", { locale: "en-US" })).toContain("Aug");
   });
 
+  it("keeps the month, day and time for today's comments and adds the year after New Year", () => {
+    const sent = new Date(2026, 11, 31, 14, 46, 13);
+    const compact = (now: Date) => formatSidebarTimestamp(sent.toISOString(), "compact", { locale: "en-US", now });
+    const format: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+    expect(compact(sent)).toBe(new Intl.DateTimeFormat("en-US", format).format(sent));
+    expect(compact(new Date(2027, 0, 1))).toBe(new Intl.DateTimeFormat("en-US", { ...format, year: "numeric" }).format(sent));
+  });
+
   it("shows relative timestamps against the supplied time", () => {
     expect(
       formatSidebarTimestamp(timestamp, "relative", {
@@ -27,7 +35,7 @@ describe("sidebar timestamp formatting", () => {
     vi.setSystemTime(new Date("2026-09-29T12:00:00Z"));
     const dates = ["2026-01-11T10:30:00Z", "2026-08-11T10:30:00Z"];
     const formatter = new Intl.DateTimeFormat("de-DE", {
-      year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
     });
     const expected = dates.map(date => formatter.format(new Date(date)));
     // Make the seasonal offset difference deterministic on every test machine.

@@ -42,7 +42,7 @@ export const DEFAULT_SETTINGS: CommentsSettings = {
   sidebarSortOrder: "document",
   submitShortcut: "enter",
   mentionNames: "",
-  timestampDisplay: "full",
+  timestampDisplay: "compact",
   confirmDestructiveActions: true,
   showReadingViewIndicator: true,
   schemaHint: true,

@@ -19,6 +19,14 @@ export const LEGACY_AUTHOR_OVERRIDE_KEY = "author-name-override";
 /** Used when neither an override nor an OS username is available (e.g. mobile). */
 export const FALLBACK_AUTHOR = "Me";
 
+export const isOpenCodeAuthor = (author: string): boolean => /^(?:ses_[a-z0-9]+|opencode)$/i.test(author);
+
+export const sidebarAuthor = (author: string, currentAuthor: string) => {
+  const own = author === currentAuthor;
+  const colorName = isOpenCodeAuthor(author) ? "OpenCode" : author;
+  return { own, label: own ? "You" : colorName, colorName };
+};
+
 // `require` is provided by Obsidian's desktop (Electron) runtime; absent on mobile.
 declare const require: ((module: string) => unknown) | undefined;
 
