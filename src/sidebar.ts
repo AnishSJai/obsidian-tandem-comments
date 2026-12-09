@@ -102,11 +102,14 @@ export class CommentSidebar extends ItemView implements HoverParent {
   private cards = new Map<string, RenderedCard>();
   private cardContext = "";
   private renderedFile: TFile | null = null;
+  private lastUnreadThread: string | null = null;
+  private updateUnreadNavigation?: () => void;
   private picked: TFile | null = null;
   private mentions = new MentionSuggest(() => parseMentionNames(this.plugin.settings.mentionNames));
 
   async onClose(): Promise<void> {
     this.closed = true;
+    this.updateUnreadNavigation = undefined;
     this.renderVersion++;
     this.clearCards();
     this.mentions.close();
@@ -248,12 +251,36 @@ export class CommentSidebar extends ItemView implements HoverParent {
     el.style.setProperty("--tc-author-color-dark", resolveAuthorColor(colorKey, authorColorOverrides, "dark"));
   }
 
-  refreshAuthors(): void {
+  refreshAuthors(identityChanged = false): void {
     const currentAuthor = this.plugin.currentAuthor();
     for (const el of Array.from(this.contentEl.querySelectorAll<HTMLElement>(".tc-author[data-tc-author]"))) {
       const author = el.dataset.tcAuthor;
       if (author != null) this.paintAuthor(el, author, currentAuthor);
     }
+    const file = this.renderedFile;
+    if (!identityChanged || !file) return;
+    for (const [id, card] of this.cards) {
+      const unread = this.plugin.unreadReplies.forThread(file, id, card.record.comment.thread, currentAuthor);
+      card.element.querySelectorAll<HTMLElement>(":scope > .tc-entry > .tc-meta").forEach((meta, index) => {
+        this.setUnreadDot(meta, file, unread.get(index));
+      });
+    }
+    this.updateUnreadNavigation?.();
+  }
+
+  private setUnreadDot(meta: HTMLElement, file: TFile, key: string | undefined): void {
+    const existing = meta.querySelector<HTMLElement>(":scope > .tc-unread-dot");
+    if (existing?.dataset.replyKey === key) return;
+    existing?.remove();
+    if (key === undefined) return;
+    const dot = meta.createSpan({
+      cls: "tc-unread-dot", attr: { role: "img", "aria-label": "Unread AI reply", "data-reply-key": key },
+    });
+    meta.querySelector(".tc-author")?.after(dot);
+    // Layout changes can fire pointerenter under a stationary mouse when a note opens.
+    meta.parentElement?.addEventListener("pointermove", () => {
+      if (dot.isConnected) this.plugin.unreadReplies.markRead(file, [key]);
+    }, { once: true });
   }
 
   clearUnreadDots(file: Pick<TFile, "path">, keys: ReadonlySet<string>): void {
@@ -261,6 +288,31 @@ export class CommentSidebar extends ItemView implements HoverParent {
     for (const dot of Array.from(this.contentEl.querySelectorAll<HTMLElement>(".tc-unread-dot"))) {
       if (dot.dataset.replyKey && keys.has(dot.dataset.replyKey)) dot.remove();
     }
+    this.updateUnreadNavigation?.();
+  }
+
+  private bindUnreadNavigation(bar: HTMLElement, threadIds: string[]): () => void {
+    const count = bar.createSpan({ attr: { "aria-live": "polite" } });
+    const next = bar.createEl("button", { text: "Next unread ↓", attr: { "aria-label": "Next unread thread" } });
+    let targets: { id: string; index: number; row: HTMLElement }[] = [];
+    next.onclick = () => {
+      const previous = this.lastUnreadThread === null ? -1 : threadIds.indexOf(this.lastUnreadThread);
+      const target = targets.find(({ index }) => index > previous) ?? targets[0];
+      if (!target) return;
+      this.lastUnreadThread = target.id;
+      const top = target.row.getBoundingClientRect().top - this.contentEl.getBoundingClientRect().top;
+      this.contentEl.scrollTop += top - bar.offsetHeight - 8;
+    };
+    return () => {
+      targets = [];
+      threadIds.forEach((id, index) => {
+        const dot = this.cards.get(id)?.element.querySelector(":scope > .tc-entry > .tc-meta > .tc-unread-dot");
+        const row = dot?.closest<HTMLElement>(".tc-entry");
+        if (row) targets.push({ id, index, row });
+      });
+      bar.hidden = targets.length === 0;
+      count.textContent = `${targets.length} unread thread${targets.length === 1 ? "" : "s"}`;
+    };
   }
 
   /** Nicht neu rendern, während in einem Eingabefeld getippter Text verloren ginge. */
@@ -288,6 +340,8 @@ export class CommentSidebar extends ItemView implements HoverParent {
     const doc = file?.extension === "md" ? await this.plugin.readDoc(file) : null;
     if (this.closed || version !== this.renderVersion || file !== this.shownFile()) return;
     this.clearFocus();
+    if (file !== this.renderedFile) this.lastUnreadThread = null;
+    this.updateUnreadNavigation = undefined;
     this.renderedFile = file;
     const prevScroll = live.scrollTop;
     // Build only new nodes offscreen; existing cards stay attached until commit.
@@ -345,6 +399,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
     const exportBtn = header.createEl("button", { text: "Export", cls: "tc-toggle" });
     exportBtn.onclick = () => void this.plugin.exportComments(file);
 
+    const unreadBar = container.createDiv({ cls: "tc-unread-nav" });
     if (this.picked) this.renderPicked(container, this.picked);
 
     const hidden = countHiddenComments(doc.prose);
@@ -370,6 +425,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
       all.filter((r) => r.comment.status === "open" && r.resolution.kind === "orphaned")
     );
     const done = this.sortComments(all.filter((r) => r.comment.status === "resolved"));
+    this.updateUnreadNavigation = this.bindUnreadNavigation(unreadBar, [...open, ...orphans].map(r => r.id));
 
     desired.push(...Array.from(container.children) as HTMLElement[]);
     const visible = new Set<string>();
@@ -408,6 +464,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
       if (!visible.has(id)) { this.removeChild(card.component); this.cards.delete(id); }
     }
     if (!visible.size && !this.draft) desired.push(container.createDiv({ text: "No comments or suggestions in this file.", cls: "tc-empty" }));
+    this.updateUnreadNavigation();
     commit();
   }
 
@@ -746,15 +803,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
       const row = card.createDiv({ cls: "tc-entry" });
       const meta = row.createDiv({ cls: "tc-meta" });
       this.paintAuthor(meta.createSpan({ cls: "tc-author" }), entry.author, currentAuthor);
-      const key = unread.get(entryIndex);
-      if (key !== undefined) {
-        meta.createSpan({
-          cls: "tc-unread-dot",
-          attr: { role: "img", "aria-label": "Unread AI reply", "data-reply-key": key },
-        });
-        // Layout changes can fire pointerenter under a stationary mouse when a note opens.
-        row.addEventListener("pointermove", () => this.plugin.unreadReplies.markRead(file, [key]), { once: true });
-      }
+      this.setUnreadDot(meta, file, unread.get(entryIndex));
       this.addTimestamp(meta, entry.ts);
       const entryControls = meta.createDiv({ cls: "tc-entry-controls" });
       if (entryIndex === 0 && r.comment.status === "open" && !r.comment.suggestion) {

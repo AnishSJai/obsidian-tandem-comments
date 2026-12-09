@@ -1,6 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { PendingAnchorSaves } from "./pending-anchor-saves";
-import { editorInfoField, editorLivePreviewField, Editor, MarkdownView, Notice, normalizePath, Plugin, TFile } from "obsidian";
+import { debounce, editorInfoField, editorLivePreviewField, Editor, MarkdownView, Notice, normalizePath, Plugin, TFile } from "obsidian";
 import {
   AUTHOR_OVERRIDE_KEY,
   detectOsUsername,
@@ -39,14 +39,18 @@ import {
 } from "./store";
 import type { Anchor, ParsedDoc } from "./types";
 import { UnreadReplies } from "./unread-replies";
+import { UnreadExplorer } from "./unread-explorer";
 
 export default class CommentsPlugin extends Plugin {
   settings: CommentsSettings = DEFAULT_SETTINGS;
   readonly unreadReplies = new UnreadReplies(this.app, (file, keys) => {
+    this.unreadExplorer.markRead(file.path, keys);
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_COMMENTS)) {
       if (leaf.view instanceof CommentSidebar) leaf.view.clearUnreadDots(file, keys);
     }
   });
+  private readonly unreadExplorer = new UnreadExplorer(this.app, this.unreadReplies, () => this.currentAuthor());
+  private readonly rescanAfterAuthorChange = debounce(() => this.unreadExplorer.rescan(), 400, true);
   private applyingSuggestion = false;
   private anchorSaves = new PendingAnchorSaves<TFile>((file, update) => this.app.vault.process(file, update));
   private settingsWriteQueue: Promise<void> = Promise.resolve();
@@ -74,6 +78,8 @@ export default class CommentsPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
       if (file instanceof TFile) this.unreadReplies.rename(file, oldPath);
     }));
+    this.addChild(this.unreadExplorer);
+    this.register(() => this.rescanAfterAuthorChange.cancel());
     this.applyHighlightAppearance();
     this.applyReadingViewPreference();
 
@@ -265,7 +271,8 @@ export default class CommentsPlugin extends Plugin {
   setAuthorOverride(value: string): void {
     const trimmed = value.trim();
     this.app.saveLocalStorage(AUTHOR_OVERRIDE_KEY, trimmed || null);
-    this.refreshSidebarAuthors();
+    this.rescanAfterAuthorChange();
+    this.refreshSidebarAuthors(true);
   }
 
   /**
@@ -500,9 +507,9 @@ export default class CommentsPlugin extends Plugin {
     return view;
   }
 
-  private refreshSidebarAuthors(): void {
+  private refreshSidebarAuthors(identityChanged = false): void {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_COMMENTS)) {
-      if (leaf.view instanceof CommentSidebar) leaf.view.refreshAuthors();
+      if (leaf.view instanceof CommentSidebar) leaf.view.refreshAuthors(identityChanged);
     }
   }
 

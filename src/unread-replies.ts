@@ -24,6 +24,7 @@ export class UnreadReplies {
     const unread = new Map<number, string>();
     const occurrences = new Map<string, number>();
     for (const [index, entry] of thread.entries()) {
+      if (!entry || typeof entry.author !== "string") continue;
       if (entry.author === currentAuthor) {
         unread.clear();
         continue;

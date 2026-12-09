@@ -23,6 +23,25 @@
   margin-bottom: 10px;
 }
 
+.tc-unread-nav:not([hidden]) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  font-size: var(--font-ui-smaller);
+}
+
+.tc-unread-nav button {
+  font-size: inherit;
+}
+
 .tc-picked {
   display: flex;
   align-items: center;
