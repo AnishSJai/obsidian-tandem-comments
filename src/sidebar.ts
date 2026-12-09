@@ -22,6 +22,7 @@ import { formatComment, formatTs } from "./export";
 import type CommentsPlugin from "./main";
 import { MentionSuggest } from "./mention-suggest";
 import { parseMentionNames } from "./mentions";
+import { SidebarPanels } from "./sidebar-panels";
 import { shouldSubmitComment, sortSidebarComments } from "./sidebar-preferences";
 import { formatSidebarTimestamp } from "./timestamp";
 import {
@@ -102,14 +103,18 @@ export class CommentSidebar extends ItemView implements HoverParent {
   private cards = new Map<string, RenderedCard>();
   private cardContext = "";
   private renderedFile: TFile | null = null;
+  private panels!: SidebarPanels;
+  private openingInboxFile = false;
+  private firstUnreadFor: TFile | null = null;
   private lastUnreadThread: string | null = null;
-  private updateUnreadNavigation?: () => void;
+  private unreadNavigation?: { refresh: () => void; next: () => void };
   private picked: TFile | null = null;
   private mentions = new MentionSuggest(() => parseMentionNames(this.plugin.settings.mentionNames));
 
   async onClose(): Promise<void> {
     this.closed = true;
-    this.updateUnreadNavigation = undefined;
+    this.unreadNavigation = undefined;
+    this.firstUnreadFor = null;
     this.renderVersion++;
     this.clearCards();
     this.mentions.close();
@@ -152,6 +157,9 @@ export class CommentSidebar extends ItemView implements HoverParent {
 
   async onOpen(): Promise<void> {
     this.closed = false;
+    this.panels = new SidebarPanels(
+      this.contentEl, () => this.plugin.unreadExplorer.inboxFiles(), file => void this.openInboxFile(file)
+    );
     this.registerEvent(
       this.app.workspace.on("file-open", () => {
         this.followActive();
@@ -191,8 +199,39 @@ export class CommentSidebar extends ItemView implements HoverParent {
 
   /** Zeigt eine Notiz, ohne sie zu öffnen (z.B. eine Karte auf einem Kanban-Board). */
   showNote(file: TFile): void {
+    this.panels.showNote();
     this.picked = file.path === this.app.workspace.getActiveFile()?.path ? null : file;
     void this.render();
+  }
+
+  refreshInbox(): void {
+    this.panels?.refreshInbox();
+  }
+
+  private async openInboxFile(file: TFile): Promise<void> {
+    if (this.openingInboxFile || this.app.vault.getFileByPath(file.path) !== file) return;
+    this.openingInboxFile = true;
+    try {
+      const { workspace } = this.app;
+      if (workspace.getActiveFile() !== file) await workspace.getLeaf(false).openFile(file, { active: true });
+      if (this.closed || workspace.getActiveFile() !== file) return;
+      await workspace.revealLeaf(this.leaf);
+      if (this.closed || this.app.vault.getFileByPath(file.path) !== file) return;
+      this.focusedId = null;
+      this.lastUnreadThread = null;
+      if (this.renderedFile === file && this.shownFile() === file && this.hasPendingInput()) {
+        this.panels.showNote();
+        this.unreadNavigation?.next();
+      } else {
+        this.firstUnreadFor = file;
+        this.showNote(file);
+      }
+    } catch (error) {
+      console.warn("Tandem could not open the inbox note", error);
+      new Notice(`Could not open ${file.path}.`);
+    } finally {
+      this.openingInboxFile = false;
+    }
   }
 
   followActive(): void {
@@ -216,6 +255,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
   }
 
   focusComment(id: string): void {
+    this.panels.showNote();
     this.followActive();
     this.clearFocus();
     this.focusedId = id;
@@ -223,6 +263,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
   }
 
   toggleResolved(): void {
+    this.panels.showNote();
     this.showResolved = !this.showResolved;
     void this.render();
   }
@@ -265,7 +306,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
         this.setUnreadDot(meta, file, unread.get(index));
       });
     }
-    this.updateUnreadNavigation?.();
+    this.unreadNavigation?.refresh();
   }
 
   private setUnreadDot(meta: HTMLElement, file: TFile, key: string | undefined): void {
@@ -288,22 +329,24 @@ export class CommentSidebar extends ItemView implements HoverParent {
     for (const dot of Array.from(this.contentEl.querySelectorAll<HTMLElement>(".tc-unread-dot"))) {
       if (dot.dataset.replyKey && keys.has(dot.dataset.replyKey)) dot.remove();
     }
-    this.updateUnreadNavigation?.();
+    this.unreadNavigation?.refresh();
   }
 
-  private bindUnreadNavigation(bar: HTMLElement, threadIds: string[]): () => void {
+  private bindUnreadNavigation(bar: HTMLElement, threadIds: string[]) {
     const count = bar.createSpan({ attr: { "aria-live": "polite" } });
     const next = bar.createEl("button", { text: "Next unread ↓", attr: { "aria-label": "Next unread thread" } });
     let targets: { id: string; index: number; row: HTMLElement }[] = [];
-    next.onclick = () => {
+    const jump = () => {
       const previous = this.lastUnreadThread === null ? -1 : threadIds.indexOf(this.lastUnreadThread);
       const target = targets.find(({ index }) => index > previous) ?? targets[0];
       if (!target) return;
       this.lastUnreadThread = target.id;
-      const top = target.row.getBoundingClientRect().top - this.contentEl.getBoundingClientRect().top;
-      this.contentEl.scrollTop += top - bar.offsetHeight - 8;
+      const panel = this.panels.note;
+      const top = target.row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+      panel.scrollTop += top - bar.offsetHeight - 8;
     };
-    return () => {
+    next.onclick = jump;
+    const refresh = () => {
       targets = [];
       threadIds.forEach((id, index) => {
         const dot = this.cards.get(id)?.element.querySelector(":scope > .tc-entry > .tc-meta > .tc-unread-dot");
@@ -313,6 +356,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
       bar.hidden = targets.length === 0;
       count.textContent = `${targets.length} unread thread${targets.length === 1 ? "" : "s"}`;
     };
+    return { refresh, next: jump };
   }
 
   /** Nicht neu rendern, während in einem Eingabefeld getippter Text verloren ginge. */
@@ -335,13 +379,15 @@ export class CommentSidebar extends ItemView implements HoverParent {
   }
 
   private async renderLatest(version: number): Promise<void> {
-    const live = this.contentEl;
+    const live = this.panels.note;
     const file = this.shownFile();
     const doc = file?.extension === "md" ? await this.plugin.readDoc(file) : null;
     if (this.closed || version !== this.renderVersion || file !== this.shownFile()) return;
     this.clearFocus();
     if (file !== this.renderedFile) this.lastUnreadThread = null;
-    this.updateUnreadNavigation = undefined;
+    this.unreadNavigation = undefined;
+    const jumpToUnread = file !== null && this.firstUnreadFor === file;
+    this.firstUnreadFor = null;
     this.renderedFile = file;
     const prevScroll = live.scrollTop;
     // Build only new nodes offscreen; existing cards stay attached until commit.
@@ -349,7 +395,6 @@ export class CommentSidebar extends ItemView implements HoverParent {
     const desired: HTMLElement[] = [];
     const context = JSON.stringify([file?.path, this.plugin.settings]);
     if (context !== this.cardContext) { this.clearCards(); this.cardContext = context; }
-    live.addClass("tc-sidebar");
     const commit = (): void => {
       const nodes = desired.length ? desired : Array.from(container.children);
       const retained = new Set<Element>(nodes);
@@ -425,7 +470,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
       all.filter((r) => r.comment.status === "open" && r.resolution.kind === "orphaned")
     );
     const done = this.sortComments(all.filter((r) => r.comment.status === "resolved"));
-    this.updateUnreadNavigation = this.bindUnreadNavigation(unreadBar, [...open, ...orphans].map(r => r.id));
+    this.unreadNavigation = this.bindUnreadNavigation(unreadBar, [...open, ...orphans].map(r => r.id));
 
     desired.push(...Array.from(container.children) as HTMLElement[]);
     const visible = new Set<string>();
@@ -464,8 +509,9 @@ export class CommentSidebar extends ItemView implements HoverParent {
       if (!visible.has(id)) { this.removeChild(card.component); this.cards.delete(id); }
     }
     if (!visible.size && !this.draft) desired.push(container.createDiv({ text: "No comments or suggestions in this file.", cls: "tc-empty" }));
-    this.updateUnreadNavigation();
+    this.unreadNavigation.refresh();
     commit();
+    if (jumpToUnread) this.unreadNavigation.next();
   }
 
   /** Welche Notiz gerade gemeint ist, solange sie nicht die aktive ist. */

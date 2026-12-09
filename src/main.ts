@@ -49,7 +49,11 @@ export default class CommentsPlugin extends Plugin {
       if (leaf.view instanceof CommentSidebar) leaf.view.clearUnreadDots(file, keys);
     }
   });
-  private readonly unreadExplorer = new UnreadExplorer(this.app, this.unreadReplies, () => this.currentAuthor());
+  readonly unreadExplorer = new UnreadExplorer(this.app, this.unreadReplies, () => this.currentAuthor(), () => {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_COMMENTS)) {
+      if (leaf.view instanceof CommentSidebar) leaf.view.refreshInbox();
+    }
+  });
   private readonly rescanAfterAuthorChange = debounce(() => this.unreadExplorer.rescan(), 400, true);
   private applyingSuggestion = false;
   private anchorSaves = new PendingAnchorSaves<TFile>((file, update) => this.app.vault.process(file, update));

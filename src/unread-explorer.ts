@@ -3,14 +3,19 @@ import { parseDocument } from "./store";
 import type { UnreadReplies } from "./unread-replies";
 
 export class UnreadExplorer extends Component {
-  private readonly unread = new Map<TFile, Set<string>>();
+  private readonly unread = new Map<TFile, { timestamps: Map<string, number>; latest: number }>();
   private readonly pending = new Set<TFile>();
   private readonly styles = new Map<Document, HTMLStyleElement>();
   private scanning = false;
   private active = false;
   private frame: number | null = null;
 
-  constructor(private app: App, private replies: UnreadReplies, private currentAuthor: () => string) {
+  constructor(
+    private app: App,
+    private replies: UnreadReplies,
+    private currentAuthor: () => string,
+    private onChange: () => void,
+  ) {
     super();
   }
 
@@ -59,16 +64,23 @@ export class UnreadExplorer extends Component {
     void this.scan();
   }
 
+  inboxFiles(): TFile[] {
+    return [...this.unread.entries()]
+      .sort(([fileA, unreadA], [fileB, unreadB]) => unreadB.latest - unreadA.latest || fileA.path.localeCompare(fileB.path))
+      .map(([file]) => file);
+  }
+
   markRead(path: string, keys: ReadonlySet<string>): void {
     const file = this.app.vault.getFileByPath(path);
     if (!file) return;
     const remaining = this.unread.get(file);
     if (!remaining) return;
-    for (const key of keys) remaining.delete(key);
-    if (!remaining.size) {
-      this.unread.delete(file);
-      this.schedulePaint();
+    let removedLatest = false;
+    for (const key of keys) {
+      if (remaining.timestamps.get(key) === remaining.latest) removedLatest = true;
+      remaining.timestamps.delete(key);
     }
+    if (removedLatest) this.setUnread(file, remaining.timestamps);
   }
 
   private queue(file: TFile): void {
@@ -109,17 +121,25 @@ export class UnreadExplorer extends Component {
   }
 
   private index(file: TFile, raw: string): void {
-    const keys = new Set<string>();
+    const timestamps = new Map<string, number>();
     let author: string | undefined;
     for (const [id, comment] of Object.entries(parseDocument(raw).comments)) {
       if (comment?.status !== "open" || !Array.isArray(comment.thread)) continue;
       author ??= this.currentAuthor();
-      for (const key of this.replies.forThread(file, id, comment.thread, author).values()) keys.add(key);
+      for (const [index, key] of this.replies.forThread(file, id, comment.thread, author)) {
+        timestamps.set(key, Date.parse(comment.thread[index].ts));
+      }
     }
-    const previouslyUnread = this.unread.has(file);
-    if (keys.size) this.unread.set(file, keys);
+    this.setUnread(file, timestamps);
+  }
+
+  private setUnread(file: TFile, timestamps: Map<string, number>): void {
+    const previous = this.unread.get(file)?.latest;
+    let latest = -Infinity;
+    for (const timestamp of timestamps.values()) latest = Math.max(latest, timestamp);
+    if (timestamps.size) this.unread.set(file, { timestamps, latest });
     else this.unread.delete(file);
-    if (previouslyUnread !== (keys.size > 0)) this.schedulePaint();
+    if (previous !== this.unread.get(file)?.latest) this.schedulePaint();
   }
 
   private attach(doc: Document): void {
@@ -154,6 +174,7 @@ export class UnreadExplorer extends Component {
         pointer-events: none;
       }` : "";
       for (const style of this.styles.values()) style.textContent = css;
+      this.onChange();
     });
   }
 }

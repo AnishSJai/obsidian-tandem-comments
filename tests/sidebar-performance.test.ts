@@ -57,7 +57,7 @@ function sidebarHarness() {
   const renderCard = vi.fn((target: Container, source: { path: string }, comment: ResolvedComment) => {
     const card = target.createDiv(); card.label = `${source.path}:${comment.id}`; return card;
   });
-  Object.assign(sidebar, { contentEl: container,
+  Object.assign(sidebar, { contentEl: container, panels: { note: container, showNote() {} },
     app: { workspace: { getActiveFile: () => file } }, renderComment: renderCard });
   return { sidebar, container, plugin, renderCard, switchFile: () => { file = { path: "B.md", extension: "md" }; } };
 }
