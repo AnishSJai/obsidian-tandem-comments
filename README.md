@@ -66,6 +66,7 @@ To comment on the whole note, run **Add comment** without a selection, or use th
 ### In the sidebar
 
 - **Reply** in the box under each thread. Send with Cmd/Ctrl+Enter or Enter, depending on your settings
+- **Unread AI replies** have an accent dot next to the author. Hover over a reply to clear its dot, or send a reply to clear the earlier dots in that thread. Read status stays on this device; replies dated before this build was first enabled start as read. The plugin recognizes OpenCode session IDs (`ses_…`) and the author names OpenCode, Claude, Claude Code, Codex, and ChatGPT.
 - **Edit** an entry by double-clicking it, or focus it and press Enter or F2. Save with Cmd/Ctrl+Enter, cancel with Escape. The original author and timestamp are kept
 - **On mobile**, Enter always starts a new line. Save, send and cancel with the buttons under the input
 - **Resolve** with the checkmark next to the first entry of a thread

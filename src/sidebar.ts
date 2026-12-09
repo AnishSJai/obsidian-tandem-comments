@@ -257,6 +257,13 @@ export class CommentSidebar extends ItemView implements HoverParent {
     }
   }
 
+  clearUnreadDots(file: Pick<TFile, "path">, keys: ReadonlySet<string>): void {
+    if (this.renderedFile?.path !== file.path) return;
+    for (const dot of Array.from(this.contentEl.querySelectorAll<HTMLElement>(".tc-unread-dot"))) {
+      if (dot.dataset.replyKey && keys.has(dot.dataset.replyKey)) dot.remove();
+    }
+  }
+
   /** Nicht neu rendern, während in einem Eingabefeld getippter Text verloren ginge. */
   private hasPendingInput(): boolean {
     return Array.from(this.contentEl.querySelectorAll("textarea")).some(
@@ -739,6 +746,7 @@ export class CommentSidebar extends ItemView implements HoverParent {
       }
     }
 
+    const unread = this.plugin.unreadReplies.forThread(file, r.id, r.comment.thread, this.plugin.currentAuthor());
     for (const [entryIndex, entry] of r.comment.thread.entries()) {
       const row = card.createDiv({ cls: "tc-entry" });
       const meta = row.createDiv({ cls: "tc-meta" });
@@ -748,6 +756,15 @@ export class CommentSidebar extends ItemView implements HoverParent {
         this.plugin.settings.authorColorOverrides,
         this.plugin.settings.colorAuthorNames
       );
+      const key = unread.get(entryIndex);
+      if (key !== undefined) {
+        meta.createSpan({
+          cls: "tc-unread-dot",
+          attr: { role: "img", "aria-label": "Unread AI reply", "data-reply-key": key },
+        });
+        // Layout changes can fire pointerenter under a stationary mouse when a note opens.
+        row.addEventListener("pointermove", () => this.plugin.unreadReplies.markRead(file, [key]), { once: true });
+      }
       this.addTimestamp(meta, entry.ts);
       const entryControls = meta.createDiv({ cls: "tc-entry-controls" });
       if (entryIndex === 0 && r.comment.status === "open" && !r.comment.suggestion) {
@@ -919,9 +936,14 @@ export class CommentSidebar extends ItemView implements HoverParent {
         const text = reply.value.trim();
         if (!text) return;
         reply.value = "";
-        void this.plugin.updateDoc(file, (d) =>
-          addReply(d.comments, r.id, this.plugin.currentAuthor(), this.plugin.nowTs(), text)
-        );
+        let earlierReplies: Iterable<string> = [];
+        void this.plugin.updateDoc(file, (d) => {
+          const author = this.plugin.currentAuthor();
+          earlierReplies = this.plugin.unreadReplies.forThread(file, r.id, d.comments[r.id].thread, author).values();
+          addReply(d.comments, r.id, author, this.plugin.nowTs(), text);
+        }).then((ok) => {
+          if (ok) this.plugin.unreadReplies.markRead(file, earlierReplies);
+        });
       };
       reply.onkeydown = (e) => {
         if (this.mentions.handleKey(e)) return;

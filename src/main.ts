@@ -38,9 +38,15 @@ import {
   serializeDocument,
 } from "./store";
 import type { Anchor, ParsedDoc } from "./types";
+import { UnreadReplies } from "./unread-replies";
 
 export default class CommentsPlugin extends Plugin {
   settings: CommentsSettings = DEFAULT_SETTINGS;
+  readonly unreadReplies = new UnreadReplies(this.app, (file, keys) => {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_COMMENTS)) {
+      if (leaf.view instanceof CommentSidebar) leaf.view.clearUnreadDots(file, keys);
+    }
+  });
   private applyingSuggestion = false;
   private anchorSaves = new PendingAnchorSaves<TFile>((file, update) => this.app.vault.process(file, update));
   private settingsWriteQueue: Promise<void> = Promise.resolve();
@@ -60,7 +66,13 @@ export default class CommentsPlugin extends Plugin {
       if (file instanceof TFile) void this.anchorSaves.modified(file).catch((error) => console.error("Tandem anchor save failed", error));
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
-      if (file instanceof TFile) this.anchorSaves.forget(file);
+      if (file instanceof TFile) {
+        this.anchorSaves.forget(file);
+        this.unreadReplies.forget(file);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file instanceof TFile) this.unreadReplies.rename(file, oldPath);
     }));
     this.applyHighlightAppearance();
     this.applyReadingViewPreference();

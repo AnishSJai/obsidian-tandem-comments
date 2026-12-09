@@ -114,6 +114,15 @@
   color: var(--text-normal);
 }
 
+.tc-unread-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  align-self: center;
+  border-radius: 50%;
+  background-color: var(--interactive-accent);
+}
+
 .tc-author-colored {
   color: var(--tc-author-color-light);
 }
